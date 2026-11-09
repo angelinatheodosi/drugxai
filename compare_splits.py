@@ -83,13 +83,11 @@ def run_comparison():
 
 # Scaffold vs random per (metric, dataset, features): mean and std over seeds
 # diff = random − scaffold and Welch t-test p-value
+# PR-AUC depends on the positive rate, which differs between the two split methods,
+# so the positive rate (test_pos_rate in RESULTS_CSV) has to be reported next to it
 def summarize(results):
-    results = results.copy()
-    # lift = PR-AUC / positive rate
-    results["test_PR_lift"] = results["test_PR-AUC"] / results["test_pos_rate"]
-
     rows = []
-    for met in ["test_ROC-AUC", "test_PR_lift", "valid_ROC-AUC"]:
+    for met in ["test_ROC-AUC", "test_PR-AUC", "valid_ROC-AUC"]:
         for (d, f), g in results.groupby(["dataset", "features"]):
             s, ra = g[g["split"] == "scaffold"][met], g[g["split"] == "random"][met]
             rows.append({
