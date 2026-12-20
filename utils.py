@@ -2,6 +2,10 @@ import ast
 import config
 import numpy as np
 import pandas as pd
+from functools import lru_cache
+from rdkit import Chem, DataStructs
+from rdkit.Chem import rdFingerprintGenerator
+from rdkit.ML.Cluster import Butina
 from tdc.single_pred import Tox
 from sklearn.impute import SimpleImputer
 from sklearn.preprocessing import StandardScaler
@@ -11,9 +15,59 @@ from sklearn.metrics import roc_auc_score, average_precision_score
 from xgboost import XGBClassifier
 from sklearn.pipeline import Pipeline
 
-# Load dataset from TDC and split it ("scaffold" or "random"); defaults give the main experiment's split
+# Butina clustering of a dataset on Morgan fingerprints (Tanimoto distance)
+# Molecules within `cutoff` distance of a cluster centre belong to that cluster 
+# The clustering does not depend on the seed
+# So it is cached and only computed once per dataset
+# Returns a list of clusters (lists of row positions)
+@lru_cache(maxsize=None)
+def butina_clusters(smiles, cutoff=config.BUTINA_CUTOFF):
+    gen = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
+    fps = [gen.GetFingerprint(Chem.MolFromSmiles(s)) for s in smiles]
+    # lower triangle of the distance matrix, the format that Butina.ClusterData expects
+    dists = []
+    for i in range(1, len(fps)):
+        dists.extend(1 - np.array(DataStructs.BulkTanimotoSimilarity(fps[i], fps[:i])))
+    return [list(c) for c in Butina.ClusterData(dists, len(fps), cutoff, isDistData=True)]
+
+# Cluster split: whole Butina clusters go to one set only, so that test molecules have no close neighbours in train 
+# The seed changes the order in which clusters are assigned
+# Clusters larger than half the size of valid/test always go to train, so that one huge cluster cannot dominate a small set
+# Fills train first, then valid, then test, using the fractions in config.SPLIT_FRAC
+def butina_split(data, seed, cutoff=config.BUTINA_CUTOFF):
+    n = len(data)
+    clusters = butina_clusters(tuple(data["Drug"]), cutoff)
+    n_train = int(n * config.SPLIT_FRAC[0])
+    n_valid = int(n * config.SPLIT_FRAC[1])
+    max_size = min(n - n_train - n_valid, n_valid) / 2  
+
+    big   = [c for c in clusters if len(c) > max_size]
+    small = [c for c in clusters if len(c) <= max_size]
+    rng = np.random.RandomState(seed)
+    order = big + [small[i] for i in rng.permutation(len(small))]
+
+    split = np.empty(n, dtype=object)
+    filled = 0
+    for c in order:
+        if filled < n_train:
+            label = "train"
+        elif filled < n_train + n_valid:
+            label = "valid"
+        else:
+            label = "test"
+        split[c] = label
+        filled += len(c)
+    out = data.copy()
+    out["split"] = split
+    return out.sort_values("split", key=lambda s: s.map({"train": 0, "valid": 1, "test": 2}),
+                           kind="stable").reset_index(drop=True)
+
+# Load dataset from TDC and split it ("scaffold", "random" or "butina"), defaults give the main experiment's split
 def load_tdc_dataset(tdc_name, split_method="scaffold", seed=42):
     data = Tox(name=tdc_name)
+    if split_method == "butina":
+        # TDC has no cluster split, so it is computed here
+        return butina_split(data.get_data(), seed)
     split_data = data.get_split(method=split_method, seed=seed)
 
     # Combine split sets

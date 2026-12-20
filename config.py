@@ -30,8 +30,12 @@ LABEL_COL = "Y"
 NON_FEATURE_COLS = {LABEL_COL, "split", "Drug", "Drug_ID"}
 
 # Splits that are implemented
-SPLITS = ["scaffold", "random"]
+SPLITS = ["scaffold", "random", "butina"]
 MAIN_SPLIT = "scaffold"      # split used for the main results (tuning, SHAP, curves, figures)
+
+# Butina cluster split: Tanimoto distance cutoff of the clustering
+BUTINA_CUTOFF = 0.7
+SPLIT_FRAC = [0.7, 0.1, 0.2]  # train/valid/test fractions (the same as the TDC default in scaffold and random splits)
 
 # Seeds of the splits. 42 is the default seed of the main experiment
 SEEDS = [42, 1, 2, 3, 4]
