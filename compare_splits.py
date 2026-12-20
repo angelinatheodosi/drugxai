@@ -13,9 +13,7 @@ DATASETS = [
 ]
 FEATURE_TYPES = ["rdkit", "chemberta"]
 SPLITS = ["scaffold", "random"]
-SEEDS = [42, 1, 2, 3, 4]
-SEED_STEP = 100      # replacement seed = seed + SEED_STEP when a split has a single-class valid/test set
-MAX_SEED_TRIES = 10
+SEEDS = [42, 1, 2, 3, 4]    # the replacement of single-class splits (SEED_STEP, MAX_SEED_TRIES) is handled in utils.get_split
 RESULTS_CSV = "results/split_comparison.csv"                  # one row per run (dataset, features, split, seed)
 SUMMARY_CSV = "results/split_comparison_summary.csv"          # scaffold vs random per metric, dataset, features
 
@@ -39,21 +37,12 @@ def run_comparison():
 
             for method in SPLITS:
                 for base_seed in SEEDS:
-                    # If valid or test has only one class, move to seed + SEED_STEP until a valid split is found, up to MAX_SEED_TRIES times
-                    seed = base_seed
-                    for _ in range(MAX_SEED_TRIES):
-                        split_df = utils.load_tdc_dataset(tdc_name, split_method=method, seed=seed)
-                        df["split"] = df["Drug_ID"].map(split_df.set_index("Drug_ID")["split"])
-                        if (df.loc[df["split"] == "valid", "Y"].nunique() == 2
-                                and df.loc[df["split"] == "test", "Y"].nunique() == 2):
-                            break
-                        seed += SEED_STEP
-                    else:
-                        raise RuntimeError(f"No valid {method} split found for {name} starting from seed={base_seed}")
+                    # get_split replaces the split column; if valid or test has only one class, it moves to a new seed
+                    split_table, seed = utils.get_split(df, tdc_name, method, base_seed)
 
-                    train_df = df[df["split"] == "train"]
-                    valid_df = df[df["split"] == "valid"]
-                    test_df  = df[df["split"] == "test"]
+                    train_df = split_table[split_table["split"] == "train"]
+                    valid_df = split_table[split_table["split"] == "valid"]
+                    test_df  = split_table[split_table["split"] == "test"]
 
                     X_train = np.clip(train_df[feat_cols].replace([np.inf, -np.inf], np.nan).values, -1e30, 1e30)
                     y_train = train_df["Y"].values

@@ -1,4 +1,5 @@
 import ast
+import config
 import numpy as np
 import pandas as pd
 from tdc.single_pred import Tox
@@ -21,6 +22,19 @@ def load_tdc_dataset(tdc_name, split_method="scaffold", seed=42):
                    + ["valid"] * len(split_data["valid"])
                    + ["test"] * len(split_data["test"]))
     return df.reset_index(drop=True)
+
+# Assign a split to the molecules of a feature table (df) and return (df_with_split, seed_used)
+def get_split(df: pd.DataFrame, tdc_name, method=config.MAIN_SPLIT, seed=config.SEEDS[0]):
+    df = df.copy()  # the original df is not modified
+    used_seed = seed
+    for _ in range(config.MAX_SEED_TRIES):
+        split_df = load_tdc_dataset(tdc_name, split_method=method, seed=used_seed)
+        df["split"] = df["Drug_ID"].map(split_df.set_index("Drug_ID")["split"]) # map the split to the feature table by Drug_ID
+        if (df.loc[df["split"] == "valid", config.LABEL_COL].nunique() == 2
+                and df.loc[df["split"] == "test", config.LABEL_COL].nunique() == 2):
+            return df, used_seed 
+        used_seed += config.SEED_STEP # try a different seed if valid/test has a single class
+    raise RuntimeError(f"No valid {method} split found for {tdc_name} starting from seed={seed}")
 
 # Identify numeric feature columns by excluding label, split, and id columns
 def get_feature_columns(df: pd.DataFrame, label_col="Y"):
